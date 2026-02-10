@@ -1,5 +1,28 @@
 package co.eci.snake.ui.legacy;
 
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.event.ActionEvent;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executors;
+
+import javax.swing.AbstractAction;
+import javax.swing.ActionMap;
+import javax.swing.InputMap;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
+
 import co.eci.snake.concurrency.SnakeRunner;
 import co.eci.snake.core.Board;
 import co.eci.snake.core.Direction;
@@ -7,26 +30,25 @@ import co.eci.snake.core.Position;
 import co.eci.snake.core.Snake;
 import co.eci.snake.core.engine.GameClock;
 
-import javax.swing.*;
-import java.awt.*;
-import java.awt.event.ActionEvent;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.Executors;
-
 public final class SnakeApp extends JFrame {
 
   private final Board board;
   private final GamePanel gamePanel;
   private final JButton actionButton;
+  private final JButton pauseButton;
+  private final JButton resumeButton;
+  private final JButton startButton;
   private final GameClock clock;
   private final java.util.List<Snake> snakes = new java.util.ArrayList<>();
+  private final java.util.List<SnakeRunner> threads = new java.util.ArrayList<>();
+  private JLabel largestSnakeLabel;
+  private JPanel northPanel;
 
   public SnakeApp() {
     super("The Snake Race");
     this.board = new Board(35, 28);
 
-    int N = Integer.getInteger("snakes", 2);
+    int N = Integer.getInteger("snakes", 20);
     for (int i = 0; i < N; i++) {
       int x = 2 + (i * 3) % board.width();
       int y = 2 + (i * 2) % board.height();
@@ -36,21 +58,41 @@ public final class SnakeApp extends JFrame {
 
     this.gamePanel = new GamePanel(board, () -> snakes);
     this.actionButton = new JButton("Action");
-
+    this.pauseButton = new JButton("Pause");
+    this.resumeButton = new JButton("Resume");
+    this.startButton = new JButton("Start");
+    
+    largestSnakeLabel = new JLabel();
+    northPanel = new JPanel(new FlowLayout(FlowLayout.CENTER));
+   
+    JPanel southPanel = new JPanel(new BorderLayout());
+    southPanel.add(resumeButton, BorderLayout.CENTER);
+    southPanel.add(pauseButton, BorderLayout.SOUTH);
+    southPanel.add(startButton, BorderLayout.NORTH);
+    
     setLayout(new BorderLayout());
     add(gamePanel, BorderLayout.CENTER);
-    add(actionButton, BorderLayout.SOUTH);
-
+    add(northPanel, BorderLayout.NORTH);
+    add(southPanel, BorderLayout.SOUTH);
+    
     setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
     pack();
     setLocationRelativeTo(null);
 
     this.clock = new GameClock(60, () -> SwingUtilities.invokeLater(gamePanel::repaint));
 
-    var exec = Executors.newVirtualThreadPerTaskExecutor();
-    snakes.forEach(s -> exec.submit(new SnakeRunner(s, board)));
+    for (Snake s : snakes){
+      SnakeRunner thread = new SnakeRunner(s, board);
+      threads.add(thread);
+    }
 
     actionButton.addActionListener((ActionEvent e) -> togglePause());
+    pauseButton.addActionListener((ActionEvent e) -> pauseGame());
+    resumeButton.addActionListener((ActionEvent e) -> resumeGame());
+    startButton.addActionListener((ActionEvent e) -> startGame());
+
+    pauseButton.setEnabled(false);
+    resumeButton.setEnabled(false);
 
     gamePanel.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("SPACE"), "pause");
     gamePanel.getActionMap().put("pause", new AbstractAction() {
@@ -125,7 +167,6 @@ public final class SnakeApp extends JFrame {
     }
 
     setVisible(true);
-    clock.start();
   }
 
   private void togglePause() {
@@ -136,6 +177,39 @@ public final class SnakeApp extends JFrame {
       actionButton.setText("Action");
       clock.resume();
     }
+  }
+
+  private void pauseGame() {
+    northPanel.add(largestSnakeLabel);
+    for (SnakeRunner sr : threads) {
+        sr.pause();
+    }
+    largestSnakeLabel.setText(
+    "Largest snake length: " + printLargestSnake());
+    northPanel.revalidate();
+    northPanel.repaint();
+    clock.pause();
+  }
+
+  private void resumeGame() {
+    for (SnakeRunner sr : threads) {
+        sr.resume();
+    }
+    northPanel.remove(largestSnakeLabel);
+    northPanel.revalidate();
+    northPanel.repaint();
+    clock.resume();
+  }
+
+  private void startGame() {
+    clock.start();
+    var exec = Executors.newVirtualThreadPerTaskExecutor();
+    for (SnakeRunner snake : threads){
+      exec.submit(snake);
+    }
+    startButton.setEnabled(false);
+    pauseButton.setEnabled(true);
+    resumeButton.setEnabled(true);
   }
 
   public static final class GamePanel extends JPanel {
@@ -228,6 +302,16 @@ public final class SnakeApp extends JFrame {
       }
       g2.dispose();
     }
+  }
+
+  public int printLargestSnake(){
+    Snake largest = snakes.get(0);
+    for (Snake s : snakes) {
+      if (s.getSnakeLength() > largest.getSnakeLength()) {
+        largest = s;
+      }
+    }
+    return largest.getSnakeLength();
   }
 
   public static void launch() {

@@ -38,4 +38,6 @@ public final class Snake {
     if (grow) maxLength++;
     while (body.size() > maxLength) body.removeLast();
   }
+
+  public int getSnakeLength() { return maxLength; }
 }
